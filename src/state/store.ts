@@ -518,6 +518,93 @@ export class EditorStore {
     });
   }
 
+  cutSelection(): void {
+    if (this.selectedIds.size === 0) return;
+    this.copySelection();
+    this.deleteSelectedNodes();
+  }
+
+  toggleLockSelection(): void {
+    const selected = this.getSelectedNodes();
+    if (selected.length === 0) return;
+    const anyUnlocked = selected.some((n) => !n.locked);
+    this.updateSelectedNodes(
+      { locked: anyUnlocked },
+      anyUnlocked ? 'Lock objects' : 'Unlock objects',
+    );
+  }
+
+  alignSelection(edge: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'): void {
+    const selected = this.getSelectedNodes().filter((n) => !n.locked);
+    if (selected.length === 0) return;
+    const before = selected.map((n) => cloneNode(n));
+
+    const bounds =
+      selected.length === 1
+        ? { minX: 0, minY: 0, maxX: this.presentation.slideWidth, maxY: this.presentation.slideHeight }
+        : {
+            minX: Math.min(...selected.map((n) => n.x)),
+            minY: Math.min(...selected.map((n) => n.y)),
+            maxX: Math.max(...selected.map((n) => n.x + n.width)),
+            maxY: Math.max(...selected.map((n) => n.y + n.height)),
+          };
+
+    const updates = new Map<string, Partial<SceneNode>>();
+    for (const n of selected) {
+      if (edge === 'left') updates.set(n.id, { x: Math.round(bounds.minX) });
+      else if (edge === 'right') updates.set(n.id, { x: Math.round(bounds.maxX - n.width) });
+      else if (edge === 'center')
+        updates.set(n.id, { x: Math.round((bounds.minX + bounds.maxX - n.width) * 0.5) });
+      else if (edge === 'top') updates.set(n.id, { y: Math.round(bounds.minY) });
+      else if (edge === 'bottom') updates.set(n.id, { y: Math.round(bounds.maxY - n.height) });
+      else if (edge === 'middle')
+        updates.set(n.id, { y: Math.round((bounds.minY + bounds.maxY - n.height) * 0.5) });
+    }
+
+    this.applyLiveNodeUpdates(updates);
+    const after = this.getSelectedNodes().filter((n) => !n.locked).map((n) => cloneNode(n));
+    this.commitNodeSnapshots(`Align ${edge}`, before, after);
+    this.emit({ type: 'selection' });
+  }
+
+  distributeSelection(axis: 'horizontal' | 'vertical'): void {
+    const selected = this.getSelectedNodes().filter((n) => !n.locked);
+    if (selected.length < 3) return;
+    const before = selected.map((n) => cloneNode(n));
+    const updates = new Map<string, Partial<SceneNode>>();
+
+    if (axis === 'horizontal') {
+      const sorted = [...selected].sort((a, b) => a.x - b.x);
+      const first = sorted[0];
+      const last = sorted[sorted.length - 1];
+      const totalSpan = last.x + last.width - first.x;
+      const sumW = sorted.reduce((acc, n) => acc + n.width, 0);
+      const gap = (totalSpan - sumW) / (sorted.length - 1);
+      let cursor = first.x;
+      for (const n of sorted) {
+        updates.set(n.id, { x: Math.round(cursor) });
+        cursor += n.width + gap;
+      }
+    } else {
+      const sorted = [...selected].sort((a, b) => a.y - b.y);
+      const first = sorted[0];
+      const last = sorted[sorted.length - 1];
+      const totalSpan = last.y + last.height - first.y;
+      const sumH = sorted.reduce((acc, n) => acc + n.height, 0);
+      const gap = (totalSpan - sumH) / (sorted.length - 1);
+      let cursor = first.y;
+      for (const n of sorted) {
+        updates.set(n.id, { y: Math.round(cursor) });
+        cursor += n.height + gap;
+      }
+    }
+
+    this.applyLiveNodeUpdates(updates);
+    const after = this.getSelectedNodes().filter((n) => !n.locked).map((n) => cloneNode(n));
+    this.commitNodeSnapshots(`Distribute ${axis}`, before, after);
+    this.emit({ type: 'selection' });
+  }
+
   updateSlideBackground(bg: SlideBackground): void {
     const slide = this.getActiveSlide();
     const slideId = slide.id;

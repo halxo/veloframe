@@ -1,8 +1,17 @@
-export type NodeType = 'rect' | 'ellipse' | 'line' | 'arrow' | 'text' | 'image';
+export type NodeType = 'rect' | 'ellipse' | 'triangle' | 'diamond' | 'line' | 'arrow' | 'text' | 'image';
 
 export type TransitionType = 'none' | 'fade' | 'slide' | 'morph';
 
-export type ToolType = 'select' | 'hand' | 'text' | 'rect' | 'ellipse' | 'line' | 'arrow';
+export type ToolType =
+  | 'select'
+  | 'hand'
+  | 'text'
+  | 'rect'
+  | 'ellipse'
+  | 'triangle'
+  | 'diamond'
+  | 'line'
+  | 'arrow';
 
 export interface BBox {
   minX: number;
@@ -54,6 +63,13 @@ export interface EllipseNode extends BaseNode {
   strokeWidth: number;
 }
 
+export interface PolygonNode extends BaseNode {
+  type: 'triangle' | 'diamond';
+  fill: string;
+  stroke: string;
+  strokeWidth: number;
+}
+
 export interface LineNode extends BaseNode {
   type: 'line' | 'arrow';
   /** Start point relative to (x, y) in local unrotated coordinates */
@@ -76,6 +92,7 @@ export interface TextNode extends BaseNode {
   fontSize: number;
   fontWeight: number;
   fontStyle: 'normal' | 'italic';
+  underline?: boolean;
   textAlign: 'left' | 'center' | 'right';
   verticalAlign: 'top' | 'middle' | 'bottom';
   lineHeight: number;
@@ -99,7 +116,7 @@ export interface ImageNode extends BaseNode {
   strokeWidth: number;
 }
 
-export type SceneNode = RectNode | EllipseNode | LineNode | TextNode | ImageNode;
+export type SceneNode = RectNode | EllipseNode | PolygonNode | LineNode | TextNode | ImageNode;
 
 export interface SlideBackground {
   type: 'solid' | 'gradient';

@@ -207,6 +207,10 @@ export class ContextualInspector {
     root.className = 'inspector-content';
     root.appendChild(this.makeSectionHeader('Selection', `${nodes.length} objects selected`));
 
+    const alignGroup = this.makeGroup('Align & Distribute');
+    alignGroup.appendChild(this.makeAlignButtons(nodes.length >= 3));
+    root.appendChild(alignGroup);
+
     const actions = this.makeGroup('Group & Layer');
     const btnRow = document.createElement('div');
     btnRow.className = 'inspector-btn-row';
@@ -245,13 +249,17 @@ export class ContextualInspector {
         ? 'Rectangle'
         : node.type === 'ellipse'
           ? 'Ellipse'
-          : node.type === 'text'
-            ? 'Typography'
-            : node.type === 'image'
-              ? 'Image'
-              : node.type === 'arrow'
-                ? 'Arrow'
-                : 'Line';
+          : node.type === 'triangle'
+            ? 'Triangle'
+            : node.type === 'diamond'
+              ? 'Diamond'
+              : node.type === 'text'
+                ? 'Typography'
+                : node.type === 'image'
+                  ? 'Image'
+                  : node.type === 'arrow'
+                    ? 'Arrow'
+                    : 'Line';
 
     root.appendChild(this.makeSectionHeader(typeTitle, node.name));
 
@@ -300,6 +308,7 @@ export class ContextualInspector {
       );
     }
     geom.appendChild(rotRow);
+    geom.appendChild(this.makeAlignButtons(false));
     root.appendChild(geom);
 
     // Typography section for TextNode
@@ -343,6 +352,53 @@ export class ContextualInspector {
       );
       typo.appendChild(fontRow);
 
+      // Bold / Italic / Underline / Bullets bar
+      const styleBar = document.createElement('div');
+      styleBar.className = 'inspector-style-bar';
+
+      const makeStyleToggle = (label: string, active: boolean, title: string, onClick: () => void) => {
+        const btn = document.createElement('button');
+        btn.className = 'inspector-style-btn' + (active ? ' active' : '');
+        btn.textContent = label;
+        btn.title = title;
+        btn.addEventListener('click', onClick);
+        return btn;
+      };
+
+      const isBold = t.fontWeight >= 700;
+      const isItalic = t.fontStyle === 'italic';
+      const isUnderline = Boolean(t.underline);
+      const isBulleted = t.text.split('\n').every((l) => l.trim().startsWith('•'));
+
+      styleBar.append(
+        makeStyleToggle('B', isBold, 'Bold (⌘B)', () =>
+          this.store.updateSelectedNodes(
+            { fontWeight: isBold ? 400 : 700 } as Partial<TextNode>,
+            'Toggle bold',
+          ),
+        ),
+        makeStyleToggle('I', isItalic, 'Italic (⌘I)', () =>
+          this.store.updateSelectedNodes(
+            { fontStyle: isItalic ? 'normal' : 'italic' } as Partial<TextNode>,
+            'Toggle italic',
+          ),
+        ),
+        makeStyleToggle('U', isUnderline, 'Underline (⌘U)', () =>
+          this.store.updateSelectedNodes(
+            { underline: !isUnderline } as Partial<TextNode>,
+            'Toggle underline',
+          ),
+        ),
+        makeStyleToggle('• List', isBulleted, 'Toggle Bullet List', () => {
+          const lines = t.text.split('\n');
+          const nextText = isBulleted
+            ? lines.map((l) => l.replace(/^\s*•\s*/, '')).join('\n')
+            : lines.map((l) => (l.trim() ? `• ${l.replace(/^\s*•\s*/, '')}` : l)).join('\n');
+          this.store.updateSelectedNodes({ text: nextText } as Partial<TextNode>, 'Toggle bullets');
+        }),
+      );
+      typo.appendChild(styleBar);
+
       typo.appendChild(
         this.makeColorInput('Text Color', t.color, (color) =>
           this.store.updateSelectedNodes({ color } as Partial<TextNode>, 'Text color', 'text_color'),
@@ -369,7 +425,13 @@ export class ContextualInspector {
 
     // Fill & Stroke
     const appearance = this.makeGroup('Fill & Stroke');
-    if (node.type === 'rect' || node.type === 'ellipse' || node.type === 'text') {
+    if (
+      node.type === 'rect' ||
+      node.type === 'ellipse' ||
+      node.type === 'triangle' ||
+      node.type === 'diamond' ||
+      node.type === 'text'
+    ) {
       const fillVal = (node as RectNode | EllipseNode | TextNode).fill;
       appearance.appendChild(
         this.makeColorInput(
@@ -406,6 +468,25 @@ export class ContextualInspector {
           ),
       ),
     );
+
+    if (node.type === 'line' || node.type === 'arrow') {
+      const ln = node as LineNode;
+      const dashRow = document.createElement('label');
+      dashRow.className = 'inspector-toggle-row';
+      const dashCb = document.createElement('input');
+      dashCb.type = 'checkbox';
+      dashCb.checked = ln.dashed;
+      dashCb.addEventListener('change', () => {
+        this.store.updateSelectedNodes(
+          { dashed: dashCb.checked } as Partial<LineNode>,
+          'Toggle dashed stroke',
+        );
+      });
+      const dashLbl = document.createElement('span');
+      dashLbl.textContent = 'Dashed Stroke';
+      dashRow.append(dashCb, dashLbl);
+      appearance.appendChild(dashRow);
+    }
 
     appearance.appendChild(
       this.makeSlider('Stroke Width', strokeW, 0, 24, 1, 'px', (val) =>
@@ -472,9 +553,17 @@ export class ContextualInspector {
     // Layering & Actions
     const layerGroup = this.makeGroup('Arrange');
     layerGroup.appendChild(this.makeLayerButtons());
-    const delBtn = this.makeButton('Delete Object', () => this.store.deleteSelectedNodes());
+    const actionRow = document.createElement('div');
+    actionRow.className = 'inspector-grid-2';
+    actionRow.appendChild(
+      this.makeButton(node.locked ? 'Unlock' : 'Lock Position', () =>
+        this.store.toggleLockSelection(),
+      ),
+    );
+    const delBtn = this.makeButton('Delete', () => this.store.deleteSelectedNodes());
     delBtn.classList.add('danger');
-    layerGroup.appendChild(delBtn);
+    actionRow.appendChild(delBtn);
+    layerGroup.appendChild(actionRow);
     root.appendChild(layerGroup);
 
     this.container.replaceChildren(root);
@@ -656,5 +745,44 @@ export class ContextualInspector {
     row.appendChild(this.makeButton('To Front', () => this.store.reorderLayer('front')));
     row.appendChild(this.makeButton('To Back', () => this.store.reorderLayer('back')));
     return row;
+  }
+
+  private makeAlignButtons(showDistribute: boolean): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'inspector-align-wrap';
+
+    const bar = document.createElement('div');
+    bar.className = 'inspector-align-bar';
+    const items: Array<{ label: string; title: string; edge: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom' }> = [
+      { label: '⇤', title: 'Align Left', edge: 'left' },
+      { label: '⇹', title: 'Align Center Horizontally', edge: 'center' },
+      { label: '⇥', title: 'Align Right', edge: 'right' },
+      { label: '⤒', title: 'Align Top', edge: 'top' },
+      { label: '⇳', title: 'Align Middle Vertically', edge: 'middle' },
+      { label: '⤓', title: 'Align Bottom', edge: 'bottom' },
+    ];
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.className = 'inspector-align-btn';
+      btn.textContent = item.label;
+      btn.title = item.title;
+      btn.addEventListener('click', () => this.store.alignSelection(item.edge));
+      bar.appendChild(btn);
+    }
+    wrap.appendChild(bar);
+
+    if (showDistribute) {
+      const distRow = document.createElement('div');
+      distRow.className = 'inspector-grid-2';
+      distRow.appendChild(
+        this.makeButton('Distribute H', () => this.store.distributeSelection('horizontal')),
+      );
+      distRow.appendChild(
+        this.makeButton('Distribute V', () => this.store.distributeSelection('vertical')),
+      );
+      wrap.appendChild(distRow);
+    }
+
+    return wrap;
   }
 }

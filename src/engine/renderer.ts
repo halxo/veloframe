@@ -12,6 +12,7 @@ import {
   type EllipseNode,
   type ImageNode,
   type LineNode,
+  type PolygonNode,
   type RectNode,
   type SceneNode,
   type Slide,
@@ -211,6 +212,31 @@ export function renderSceneNode(
       ctx.lineWidth = e.strokeWidth;
       ctx.stroke();
     }
+  } else if (node.type === 'triangle' || node.type === 'diamond') {
+    const p = node as PolygonNode;
+    ctx.beginPath();
+    if (p.type === 'triangle') {
+      ctx.moveTo(p.width * 0.5, 0);
+      ctx.lineTo(p.width, p.height);
+      ctx.lineTo(0, p.height);
+    } else {
+      ctx.moveTo(p.width * 0.5, 0);
+      ctx.lineTo(p.width, p.height * 0.5);
+      ctx.lineTo(p.width * 0.5, p.height);
+      ctx.lineTo(0, p.height * 0.5);
+    }
+    ctx.closePath();
+    if (p.fill && p.fill !== 'transparent') {
+      ctx.fillStyle = p.fill;
+      ctx.fill();
+    }
+    if (p.strokeWidth > 0 && p.stroke && p.stroke !== 'transparent') {
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = p.stroke;
+      ctx.lineWidth = p.strokeWidth;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
   } else if (node.type === 'line' || node.type === 'arrow') {
     const ln = node as LineNode;
     ctx.strokeStyle = ln.stroke;
@@ -281,14 +307,30 @@ export function renderSceneNode(
       ctx.clip();
 
       for (let i = 0; i < lines.length; i++) {
+        const lineY = startY + i * linePx;
         drawTextWithTracking(
           ctx,
           lines[i],
           anchorX,
-          startY + i * linePx,
+          lineY,
           t.letterSpacing,
           t.textAlign,
         );
+        if (t.underline && lines[i].trim().length > 0) {
+          const lineW =
+            ctx.measureText(lines[i]).width +
+            Math.max(0, lines[i].length - 1) * t.letterSpacing;
+          let ux = anchorX;
+          if (t.textAlign === 'center') ux = anchorX - lineW * 0.5;
+          else if (t.textAlign === 'right') ux = anchorX - lineW;
+          const uy = lineY + t.fontSize * 1.04;
+          ctx.strokeStyle = t.color;
+          ctx.lineWidth = Math.max(1.5, t.fontSize * 0.06);
+          ctx.beginPath();
+          ctx.moveTo(ux, uy);
+          ctx.lineTo(ux + lineW, uy);
+          ctx.stroke();
+        }
       }
       ctx.restore();
     }

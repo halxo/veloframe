@@ -7,6 +7,7 @@ import {
   type EllipseNode,
   type ImageNode,
   type LineNode,
+  type PolygonNode,
   type Presentation,
   type RectNode,
   type SceneNode,
@@ -155,6 +156,15 @@ async function serializeNodeToSVG(
   if (node.type === 'ellipse') {
     const e = node as EllipseNode;
     return `<ellipse cx="${cx}" cy="${cy}" rx="${e.width * 0.5}" ry="${e.height * 0.5}" fill="${escapeXml(e.fill)}" stroke="${escapeXml(e.stroke)}" stroke-width="${e.strokeWidth}"${opacity}${transform}/>`;
+  }
+
+  if (node.type === 'triangle' || node.type === 'diamond') {
+    const p = node as PolygonNode;
+    const pts =
+      p.type === 'triangle'
+        ? `${p.x + p.width * 0.5},${p.y} ${p.x + p.width},${p.y + p.height} ${p.x},${p.y + p.height}`
+        : `${p.x + p.width * 0.5},${p.y} ${p.x + p.width},${p.y + p.height * 0.5} ${p.x + p.width * 0.5},${p.y + p.height} ${p.x},${p.y + p.height * 0.5}`;
+    return `<polygon points="${pts}" fill="${escapeXml(p.fill)}" stroke="${escapeXml(p.stroke)}" stroke-width="${p.strokeWidth}" stroke-linejoin="round"${opacity}${transform}/>`;
   }
 
   if (node.type === 'line' || node.type === 'arrow') {

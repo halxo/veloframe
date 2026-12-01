@@ -28,6 +28,7 @@ import {
 } from '../model/types';
 import type { EditorStore } from '../state/store';
 import type { VeloFrameDB } from '../storage/db';
+import { CanvasContextMenu } from './contextMenu';
 
 type HandleKind = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'rotate';
 
@@ -52,6 +53,7 @@ export class CanvasController {
   private db: VeloFrameDB;
   private imageCache: ImageCache;
   private requestFrame: () => void;
+  private contextMenu: CanvasContextMenu;
 
   public overlay: RenderOverlayState = {
     selectedIds: new Set(),
@@ -82,6 +84,7 @@ export class CanvasController {
     this.db = db;
     this.imageCache = imageCache;
     this.requestFrame = requestFrame;
+    this.contextMenu = new CanvasContextMenu(store);
 
     this.bindEvents();
   }
@@ -102,6 +105,19 @@ export class CanvasController {
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
     this.canvas.addEventListener('dblclick', (e) => this.onDoubleClick(e));
     this.canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    this.canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      this.commitInlineTextEdit();
+      const screenPt = this.getScreenPoint(e);
+      const worldPt = this.viewport.screenToWorld(screenPt.x, screenPt.y);
+      const hit = this.hitTestTopNode(worldPt);
+      if (hit && !this.store.selectedIds.has(hit.id)) {
+        this.store.selectNodes([hit.id], true);
+      } else if (!hit) {
+        this.store.clearSelection();
+      }
+      this.contextMenu.open(e.clientX, e.clientY);
+    });
 
     // Drag-and-drop images directly onto the canvas stage
     this.stageEl.addEventListener('dragover', (e) => {
@@ -740,6 +756,26 @@ export class CanvasController {
         id: uid('ellipse'),
         type: 'ellipse',
         name: 'Ellipse',
+        x,
+        y,
+        width: 12,
+        height: 12,
+        rotation: 0,
+        opacity: 1,
+        shadow: createDefaultShadow(),
+        groupId: null,
+        locked: false,
+        fill: theme.accent,
+        stroke: 'transparent',
+        strokeWidth: 0,
+      };
+    }
+
+    if (tool === 'triangle' || tool === 'diamond') {
+      return {
+        id: uid(tool),
+        type: tool,
+        name: tool === 'triangle' ? 'Triangle' : 'Diamond',
         x,
         y,
         width: 12,

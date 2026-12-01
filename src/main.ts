@@ -10,6 +10,7 @@ import {
   type AssetRecord,
   type Presentation,
   type SlideLayoutType,
+  type TextNode,
   type ToolType,
 } from './model/types';
 import { EditorStore } from './state/store';
@@ -22,6 +23,7 @@ import {
 } from './storage/exporter';
 import { CanvasController } from './ui/canvasController';
 import { CommandPalette, type PaletteCommand } from './ui/commandPalette';
+import { DeckLibraryModal } from './ui/deckLibrary';
 import { VirtualizedFilmstrip } from './ui/filmstrip';
 import { ContextualInspector } from './ui/inspector';
 import { PresenterMode } from './ui/presenter';
@@ -57,6 +59,18 @@ const TOOL_SPECS: Array<{ id: ToolType; label: string; key: string; svg: string 
     label: 'Circle',
     key: 'O',
     svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="8"/></svg>',
+  },
+  {
+    id: 'triangle',
+    label: 'Tri',
+    key: 'Y',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 4L20 19H4L12 4Z"/></svg>',
+  },
+  {
+    id: 'diamond',
+    label: 'Dia',
+    key: 'D',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3L21 12L12 21L3 12L12 3Z"/></svg>',
   },
   {
     id: 'line',
@@ -117,13 +131,14 @@ async function bootstrap(): Promise<void> {
     },
   );
 
-  // Build application DOM shell
   app.innerHTML = `
     <div class="vf-shell">
       <header class="vf-topbar">
         <div class="vf-topbar-left">
           <div class="vf-brand">
-            <div class="vf-logo-mark" aria-hidden="true">V</div>
+            <button id="btn-library" class="vf-logo-btn" title="Open Presentations Library (⌘O)">
+              <div class="vf-logo-mark" aria-hidden="true">V</div>
+            </button>
             <input id="deck-title-input" class="vf-title-input" type="text" aria-label="Presentation title" />
           </div>
           <span id="save-status-pill" class="vf-save-pill saved">Saved locally</span>
@@ -144,8 +159,11 @@ async function bootstrap(): Promise<void> {
           </button>
 
           <div class="vf-dropdown">
-            <button id="btn-export-menu" class="vf-icon-btn">Export ▾</button>
+            <button id="btn-export-menu" class="vf-icon-btn">File ▾</button>
             <div id="export-menu" class="vf-dropdown-menu">
+              <button class="vf-dropdown-item" data-export="new-deck">New Presentation</button>
+              <button class="vf-dropdown-item" data-export="open-library">Presentations Library… (⌘O)</button>
+              <div class="vf-dropdown-sep"></div>
               <button class="vf-dropdown-item" data-export="pdf">Export Deck as PDF</button>
               <button class="vf-dropdown-item" data-export="png">Export Slide as 2× PNG</button>
               <button class="vf-dropdown-item" data-export="svg">Export Slide as SVG</button>
@@ -154,7 +172,6 @@ async function bootstrap(): Promise<void> {
               <button class="vf-dropdown-item" data-export="import-json">Import Backup JSON…</button>
               <div class="vf-dropdown-sep"></div>
               <button class="vf-dropdown-item" data-export="check-updates">Check for Updates (GitHub)</button>
-              <button class="vf-dropdown-item" data-export="new-deck">Reset Demo Presentation</button>
             </div>
             <input id="json-import-input" type="file" accept=".json,application/json" hidden />
           </div>
@@ -172,20 +189,32 @@ async function bootstrap(): Promise<void> {
           <div id="filmstrip-host" class="vf-filmstrip-host"></div>
         </aside>
 
-        <section id="stage-host" class="vf-stage">
-          <canvas id="scene-canvas" class="vf-canvas"></canvas>
-          <div class="vf-stage-hud">
-            <div class="vf-hud-pill" id="perf-hud">
-              <span class="vf-perf-dot"></span>
-              <span id="perf-text">120 fps · 0.8ms</span>
+        <div class="vf-stage-column">
+          <section id="stage-host" class="vf-stage">
+            <canvas id="scene-canvas" class="vf-canvas"></canvas>
+            <div class="vf-stage-hud">
+              <div class="vf-hud-pill" id="perf-hud">
+                <span class="vf-perf-dot"></span>
+                <span id="perf-text">120 fps · 0.8ms</span>
+              </div>
+              <div class="vf-hud-pill">
+                <button id="btn-toggle-notes" class="vf-hud-btn" title="Toggle Speaker Notes (Alt+N)">Notes</button>
+                <span style="opacity:0.25">|</span>
+                <button id="btn-zoom-out" class="vf-hud-btn" title="Zoom Out">−</button>
+                <button id="btn-zoom-fit" class="vf-hud-btn" title="Fit Slide to Screen">50%</button>
+                <button id="btn-zoom-in" class="vf-hud-btn" title="Zoom In">+</button>
+              </div>
             </div>
-            <div class="vf-hud-pill">
-              <button id="btn-zoom-out" class="vf-hud-btn" title="Zoom Out">−</button>
-              <button id="btn-zoom-fit" class="vf-hud-btn" title="Fit Slide to Screen">50%</button>
-              <button id="btn-zoom-in" class="vf-hud-btn" title="Zoom In">+</button>
+          </section>
+
+          <div id="notes-drawer" class="vf-notes-drawer" style="display:none">
+            <div class="vf-notes-drawer-head">
+              <span>Speaker Notes</span>
+              <button id="btn-close-notes" class="vf-hud-btn" title="Close Notes">×</button>
             </div>
+            <textarea id="notes-drawer-textarea" class="vf-notes-drawer-textarea" placeholder="Add speaker notes for this slide…"></textarea>
           </div>
-        </section>
+        </div>
 
         <aside id="inspector-host" class="vf-inspector"></aside>
       </main>
@@ -193,6 +222,7 @@ async function bootstrap(): Promise<void> {
     <div id="vf-toast" class="vf-toast"></div>
   `;
 
+  const libraryBtn = document.getElementById('btn-library') as HTMLButtonElement;
   const titleInput = document.getElementById('deck-title-input') as HTMLInputElement;
   const savePill = document.getElementById('save-status-pill') as HTMLElement;
   const toolStrip = document.getElementById('tool-strip') as HTMLElement;
@@ -212,6 +242,10 @@ async function bootstrap(): Promise<void> {
   const sceneCanvas = document.getElementById('scene-canvas') as HTMLCanvasElement;
   const inspectorHost = document.getElementById('inspector-host') as HTMLElement;
   const perfText = document.getElementById('perf-text') as HTMLElement;
+  const toggleNotesBtn = document.getElementById('btn-toggle-notes') as HTMLButtonElement;
+  const closeNotesBtn = document.getElementById('btn-close-notes') as HTMLButtonElement;
+  const notesDrawer = document.getElementById('notes-drawer') as HTMLElement;
+  const notesTextarea = document.getElementById('notes-drawer-textarea') as HTMLTextAreaElement;
   const zoomOutBtn = document.getElementById('btn-zoom-out') as HTMLButtonElement;
   const zoomFitBtn = document.getElementById('btn-zoom-fit') as HTMLButtonElement;
   const zoomInBtn = document.getElementById('btn-zoom-in') as HTMLButtonElement;
@@ -252,8 +286,11 @@ async function bootstrap(): Promise<void> {
   inspector = new ContextualInspector(inspectorHost, store);
   const presenter = new PresenterMode(store, imageCache);
   const updaterBanner = new UpdaterBanner(showToast);
+  const deckLibrary = new DeckLibraryModal(store, db, imageCache, () => {
+    viewport.fitToSlide(SLIDE_WIDTH, SLIDE_HEIGHT, 56);
+    requestFrame();
+  });
 
-  // Render function
   const renderNow = () => {
     controller.syncSelectionFromStore();
     renderer.render(store.getActiveSlide(), viewport, controller.overlay);
@@ -262,7 +299,6 @@ async function bootstrap(): Promise<void> {
     perfText.textContent = `${m.fps} fps · ${m.lastFrameMs.toFixed(1)}ms · ${m.totalNodeCount} nodes`;
   };
 
-  // Resize observer for crisp HiDPI canvas sizing
   const syncViewportSize = (fit = false) => {
     const rect = stageHost.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
@@ -275,6 +311,22 @@ async function bootstrap(): Promise<void> {
   const ro = new ResizeObserver(() => syncViewportSize(false));
   ro.observe(stageHost);
   syncViewportSize(true);
+
+  const toggleNotesDrawer = () => {
+    const open = notesDrawer.style.display === 'none';
+    notesDrawer.style.display = open ? 'flex' : 'none';
+    if (open) {
+      notesTextarea.value = store.getActiveSlide().notes;
+      notesTextarea.focus();
+    }
+    syncViewportSize(false);
+  };
+
+  toggleNotesBtn.addEventListener('click', toggleNotesDrawer);
+  closeNotesBtn.addEventListener('click', toggleNotesDrawer);
+  notesTextarea.addEventListener('input', () => {
+    store.updateSlideNotes(notesTextarea.value);
+  });
 
   // Debounced IndexedDB autosave
   let saveTimer = 0;
@@ -295,7 +347,6 @@ async function bootstrap(): Promise<void> {
     void db.savePresentation(store.presentation);
   });
 
-  // Store subscriptions
   const syncHeaderChrome = () => {
     titleInput.value = store.presentation.title;
     slideCountLabel.textContent = `Slides (${store.presentation.slides.length})`;
@@ -303,6 +354,9 @@ async function bootstrap(): Promise<void> {
     redoBtn.disabled = !store.history.canRedo();
     for (const [id, btn] of toolButtons) {
       btn.classList.toggle('active', id === store.activeTool);
+    }
+    if (document.activeElement !== notesTextarea) {
+      notesTextarea.value = store.getActiveSlide().notes;
     }
     savePill.textContent =
       store.saveStatus === 'saving'
@@ -344,11 +398,25 @@ async function bootstrap(): Promise<void> {
     const cmds: PaletteCommand[] = [
       {
         id: 'present',
-        title: 'Start Hardware-Accelerated Presenter Mode',
+        title: 'Start Presenter Mode',
         category: 'Present',
         shortcut: 'P',
         keywords: 'fullscreen slideshow laser morph',
         run: () => presenter.start(),
+      },
+      {
+        id: 'open-library',
+        title: 'Open Presentations Library',
+        category: 'File',
+        shortcut: '⌘O',
+        keywords: 'decks switch open local',
+        run: () => void deckLibrary.open(),
+      },
+      {
+        id: 'new-presentation',
+        title: 'Create New Presentation',
+        category: 'File',
+        run: () => void deckLibrary.createNewDeck(),
       },
       {
         id: 'add-slide',
@@ -362,6 +430,13 @@ async function bootstrap(): Promise<void> {
         title: 'Duplicate Current Slide',
         category: 'Slide',
         run: () => store.duplicateSlide(),
+      },
+      {
+        id: 'toggle-notes',
+        title: 'Toggle Speaker Notes Drawer',
+        category: 'View',
+        shortcut: 'Alt+N',
+        run: toggleNotesDrawer,
       },
       {
         id: 'fit-zoom',
@@ -381,8 +456,44 @@ async function bootstrap(): Promise<void> {
         run: () => store.toggleGroupSelection(),
       },
       {
+        id: 'align-left',
+        title: 'Align Left',
+        category: 'Align',
+        run: () => store.alignSelection('left'),
+      },
+      {
+        id: 'align-center',
+        title: 'Align Center Horizontally',
+        category: 'Align',
+        run: () => store.alignSelection('center'),
+      },
+      {
+        id: 'align-right',
+        title: 'Align Right',
+        category: 'Align',
+        run: () => store.alignSelection('right'),
+      },
+      {
+        id: 'align-middle',
+        title: 'Align Middle Vertically',
+        category: 'Align',
+        run: () => store.alignSelection('middle'),
+      },
+      {
+        id: 'dist-h',
+        title: 'Distribute Horizontally (3+ objects)',
+        category: 'Align',
+        run: () => store.distributeSelection('horizontal'),
+      },
+      {
+        id: 'dist-v',
+        title: 'Distribute Vertically (3+ objects)',
+        category: 'Align',
+        run: () => store.distributeSelection('vertical'),
+      },
+      {
         id: 'export-pdf',
-        title: 'Export Full Deck as PDF',
+        title: 'Export Deck as PDF',
         category: 'Export',
         run: async () => {
           showToast('Generating multi-page PDF…');
@@ -439,17 +550,16 @@ async function bootstrap(): Promise<void> {
       },
       {
         id: 'benchmark-100',
-        title: 'Benchmark: Append 100 Slides (Test Virtualized Filmstrip)',
+        title: 'Benchmark: Append 100 Slides',
         category: 'Perf',
         keywords: 'stress test 100 slides fps speed',
         run: () => {
           store.appendBenchmarkSlides(100);
-          showToast(`Deck now has ${store.presentation.slides.length} slides — scroll filmstrip!`);
+          showToast(`Deck now has ${store.presentation.slides.length} slides`);
         },
       },
     ];
 
-    // Theme commands
     for (const t of THEMES) {
       cmds.push({
         id: `theme-${t.id}`,
@@ -462,7 +572,6 @@ async function bootstrap(): Promise<void> {
       });
     }
 
-    // Layout commands
     const layouts: Array<{ id: SlideLayoutType; label: string }> = [
       { id: 'title', label: 'Title Cover' },
       { id: 'section', label: 'Section Header' },
@@ -480,7 +589,6 @@ async function bootstrap(): Promise<void> {
       });
     }
 
-    // Tool shortcuts
     for (const spec of TOOL_SPECS) {
       cmds.push({
         id: `tool-${spec.id}`,
@@ -497,6 +605,7 @@ async function bootstrap(): Promise<void> {
   const palette = new CommandPalette(getPaletteCommands);
 
   // Header & HUD event bindings
+  libraryBtn.addEventListener('click', () => void deckLibrary.open());
   titleInput.addEventListener('change', () => store.updateTitle(titleInput.value));
   undoBtn.addEventListener('click', () => store.history.undo());
   redoBtn.addEventListener('click', () => store.history.redo());
@@ -542,7 +651,12 @@ async function bootstrap(): Promise<void> {
     if (!target) return;
     exportMenu.classList.remove('open');
     const kind = target.dataset.export;
-    if (kind === 'pdf') {
+    if (kind === 'new-deck') {
+      await deckLibrary.createNewDeck();
+      showToast('Created new presentation');
+    } else if (kind === 'open-library') {
+      await deckLibrary.open();
+    } else if (kind === 'pdf') {
       showToast('Generating multi-page PDF…');
       await exportPresentationPDF(store.presentation, imageCache);
       showToast('PDF exported');
@@ -570,12 +684,6 @@ async function bootstrap(): Promise<void> {
       jsonImportInput.click();
     } else if (kind === 'check-updates') {
       await updaterBanner.checkForUpdates();
-    } else if (kind === 'new-deck') {
-      const fresh = createInitialPresentation();
-      store.setPresentation(fresh);
-      await db.savePresentation(fresh);
-      viewport.fitToSlide(SLIDE_WIDTH, SLIDE_HEIGHT, 56);
-      showToast('Demo deck restored');
     }
   });
 
@@ -625,6 +733,18 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
+    if (mod && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      void deckLibrary.open();
+      return;
+    }
+
+    if (e.altKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      toggleNotesDrawer();
+      return;
+    }
+
     if (isInput) return;
 
     if (mod && e.key.toLowerCase() === 'z') {
@@ -638,15 +758,18 @@ async function bootstrap(): Promise<void> {
       store.history.redo();
       return;
     }
+    if (mod && e.key.toLowerCase() === 'x') {
+      e.preventDefault();
+      store.cutSelection();
+      return;
+    }
     if (mod && e.key.toLowerCase() === 'c') {
       e.preventDefault();
       store.copySelection();
       return;
     }
     if (mod && e.key.toLowerCase() === 'v') {
-      if (store.selectedIds.size > 0 || true) {
-        store.pasteClipboard();
-      }
+      store.pasteClipboard();
       return;
     }
     if (mod && e.key.toLowerCase() === 'd') {
@@ -674,7 +797,26 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    // Delete selected objects
+    // Quick text formatting shortcuts (Cmd/Ctrl + B / I / U)
+    if (mod && (e.key.toLowerCase() === 'b' || e.key.toLowerCase() === 'i' || e.key.toLowerCase() === 'u')) {
+      const textNodes = store.getSelectedNodes().filter((n): n is TextNode => n.type === 'text');
+      if (textNodes.length > 0) {
+        e.preventDefault();
+        const key = e.key.toLowerCase();
+        if (key === 'b') {
+          const allBold = textNodes.every((t) => t.fontWeight >= 700);
+          store.updateSelectedNodes({ fontWeight: allBold ? 400 : 700 } as Partial<TextNode>, 'Toggle bold');
+        } else if (key === 'i') {
+          const allItalic = textNodes.every((t) => t.fontStyle === 'italic');
+          store.updateSelectedNodes({ fontStyle: allItalic ? 'normal' : 'italic' } as Partial<TextNode>, 'Toggle italic');
+        } else if (key === 'u') {
+          const allUnder = textNodes.every((t) => Boolean(t.underline));
+          store.updateSelectedNodes({ underline: !allUnder } as Partial<TextNode>, 'Toggle underline');
+        }
+        return;
+      }
+    }
+
     if (e.key === 'Delete' || e.key === 'Backspace') {
       if (store.selectedIds.size > 0) {
         e.preventDefault();
@@ -683,7 +825,6 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    // Nudge selected objects with arrow keys
     if (
       store.selectedIds.size > 0 &&
       (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
@@ -692,16 +833,16 @@ async function bootstrap(): Promise<void> {
       const step = e.shiftKey ? 10 : 1;
       const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
       const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
-      const selected = store.getSelectedNodes();
+      const selected = store.getSelectedNodes().filter((n) => !n.locked);
+      if (selected.length === 0) return;
       const before = selected.map((n) => ({ ...n, shadow: { ...n.shadow } }));
       const updates = new Map(selected.map((n) => [n.id, { x: n.x + dx, y: n.y + dy }]));
       store.applyLiveNodeUpdates(updates);
-      const after = store.getSelectedNodes().map((n) => ({ ...n, shadow: { ...n.shadow } }));
+      const after = store.getSelectedNodes().filter((n) => !n.locked).map((n) => ({ ...n, shadow: { ...n.shadow } }));
       store.commitNodeSnapshots('Nudge objects', before, after, 'nudge');
       return;
     }
 
-    // Layering shortcuts
     if (e.key === ']') {
       e.preventDefault();
       store.reorderLayer(e.shiftKey ? 'front' : 'forward');
@@ -713,13 +854,14 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    // Single-key tool & view shortcuts
     const k = e.key.toLowerCase();
     if (k === 'v') store.setTool('select');
     else if (k === 'h') store.setTool('hand');
     else if (k === 't') store.setTool('text');
     else if (k === 'r') store.setTool('rect');
     else if (k === 'o') store.setTool('ellipse');
+    else if (k === 'y') store.setTool('triangle');
+    else if (k === 'd') store.setTool('diamond');
     else if (k === 'l') store.setTool('line');
     else if (k === 'a') store.setTool('arrow');
     else if (k === 'p') presenter.start();
